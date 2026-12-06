@@ -12,6 +12,8 @@ import base64
 import re
 import json
 
+from body_parser import unquote_body_text
+
 
 def detect(data: str) -> list:
     """分析字符串，返回可能的编码/加密类型列表."""
@@ -92,6 +94,9 @@ def detect_from_request(raw_body: str) -> dict:
                 if isinstance(v, str) and len(v) > 10:
                     analysis = detect(v)
                     result[k] = analysis
+        elif isinstance(obj, str):
+            result["_raw"] = detect(obj)
     except (json.JSONDecodeError, ValueError):
-        result["_raw"] = detect(raw_body)
+        unquoted, _ = unquote_body_text(raw_body)
+        result["_raw"] = detect(unquoted)
     return result

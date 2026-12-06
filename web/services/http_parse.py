@@ -7,6 +7,8 @@ import re
 import urllib.parse
 from typing import Any
 
+from body_parser import is_quoted_body_text, unquote_body_text
+
 
 def _flatten_json(obj: Any, prefix: str = "", out: dict | None = None) -> dict[str, str]:
     if out is None:
@@ -28,6 +30,8 @@ def _flatten_json(obj: Any, prefix: str = "", out: dict | None = None) -> dict[s
     else:
         if prefix:
             out[prefix] = "" if obj is None else str(obj)
+        elif obj is not None:
+            out["原始"] = str(obj)
     return out
 
 
@@ -44,6 +48,13 @@ def _detect_body_format(headers: dict[str, str], body: str) -> str:
     if "x-www-form-urlencoded" in ct:
         return "form"
     s = body.strip()
+    if is_quoted_body_text(s):
+        try:
+            if isinstance(json.loads(s), str):
+                return "json"
+        except Exception:
+            pass
+        return "raw"
     if s.startswith("{") or s.startswith("["):
         try:
             json.loads(s)
@@ -125,13 +136,13 @@ def parse_http_raw(raw: str, *, include_response: bool = True) -> dict[str, Any]
                 for k, v in fields.items():
                     body_children.append({"key": k, "value": v})
             except json.JSONDecodeError:
-                body_children.append({"key": "原始", "value": req_body[:500]})
+                _append_raw_body_field(req_body, fields, body_children)
         elif body_format == "form":
             for k, v in urllib.parse.parse_qsl(req_body, keep_blank_values=True):
                 fields[k] = v
                 body_children.append({"key": k, "value": v})
         else:
-            body_children.append({"key": "原始", "value": (req_body or "")[:500]})
+            _append_raw_body_field(req_body, fields, body_children)
     tree.append(
         {
             "key": "Body",
@@ -192,5 +203,20 @@ def _parse_response(resp_block: str) -> dict[str, Any]:
         try:
             fields = _flatten_json(json.loads(body))
         except Exception:
-            fields = {"原始": body[:300]}
+            unquoted, was_quoted = unquote_body_text(body)
+            fields = {"原始": unquoted if was_quoted else body[:300]}
     return {"status": status, "headers": headers, "body": body, "fields": fields}
+
+
+def _append_raw_body_field(
+    raw_body: str,
+    fields: dict[str, str],
+    body_children: list[dict[str, Any]],
+) -> None:
+    """将带引号或纯文本请求体作为“原始”字段加入字段树与字典."""
+    unquoted, was_quoted = unquote_body_text(raw_body)
+    if was_quoted:
+        fields["原始"] = unquoted
+        body_children.append({"key": "原始", "value": unquoted})
+    else:
+        body_children.append({"key": "原始", "value": (raw_body or "")[:500]})

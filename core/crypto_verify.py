@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse
 
+from body_parser import is_quoted_body_text, unquote_body_text
 from core.paths import get_app_root
 
 ROOT = get_app_root()
@@ -157,6 +158,9 @@ def _parse_body(body: str) -> tuple[str, Any]:
     t = (body or "").strip()
     if not t:
         return "raw", t
+    if is_quoted_body_text(t):
+        unquoted, _ = unquote_body_text(t)
+        return "raw", unquoted
     if t.startswith("{") or t.startswith("["):
         try:
             return "json", json.loads(t)
@@ -350,7 +354,7 @@ def verify_fields_on_body(
             continue
 
         if kind == "raw":
-            before_val = body
+            before_val = data if isinstance(data, str) else body
         else:
             before_val = _get_path(working, field) if isinstance(working, dict) else None
             if before_val is None:
@@ -667,7 +671,7 @@ def verify_encrypt_roundtrip(
                 any_fail = True
                 continue
             if kind == "raw":
-                cipher = body
+                cipher = data if isinstance(data, str) else body
             else:
                 cipher = _get_path(working, field) if isinstance(working, dict) else None
                 if cipher is None:
