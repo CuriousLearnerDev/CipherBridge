@@ -2,12 +2,20 @@
 
 import json
 
+from body_parser import unquote_body_text
+
 
 def parse(data: str) -> dict:
     try:
-        return json.loads(data)
+        parsed = json.loads(data)
     except (json.JSONDecodeError, ValueError):
-        return {"_raw": data}
+        unquoted, _ = unquote_body_text(data)
+        return {"_raw": unquoted}
+    if isinstance(parsed, (dict, list)):
+        return parsed
+    if isinstance(parsed, str):
+        return {"_raw": parsed}
+    return {"_raw": data}
 
 
 def write(obj: dict) -> str:

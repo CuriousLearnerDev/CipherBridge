@@ -6,6 +6,8 @@ import json
 import urllib.parse
 from typing import Any
 
+from body_parser import is_quoted_body_text, unquote_body_text
+
 
 def preview_value(val: Any, limit: int = 72) -> str:
     s = str(val).replace("\n", "\\n")
@@ -25,6 +27,13 @@ def detect_body_format(headers: dict, body: str) -> str:
         return "none"
     if "json" in ct or body[:1] in "{[":
         return "json"
+    if is_quoted_body_text(body):
+        try:
+            if isinstance(json.loads(body), str):
+                return "json"
+        except Exception:
+            pass
+        return "raw"
     if "x-www-form-urlencoded" in ct or (
         "=" in body and "&" in body and body[:1] not in "{["
     ):
@@ -129,6 +138,8 @@ def walk_add(obj: Any, prefix: str, scope: str, add) -> None:
                 walk_add(v, path, scope, add)
             else:
                 add(path, preview_value(v), scope)
+    elif not prefix and obj is not None:
+        add("(raw)", preview_value(obj), scope)
 
 
 def collect_side_fields(flow: dict, flow_i: int, side: str) -> list[dict]:
@@ -169,12 +180,14 @@ def collect_side_fields(flow: dict, flow_i: int, side: str) -> list[dict]:
             try:
                 walk_add(json.loads(body), "", "📋 Body (JSON)", add)
             except Exception:
-                add("(raw)", preview_value(body, 100), "📋 Body")
+                unquoted, _ = unquote_body_text(body)
+                add("(raw)", preview_value(unquoted, 100), "📋 Body")
         elif fmt == "form" and body.strip():
             for k, v in urllib.parse.parse_qsl(body, keep_blank_values=True):
                 add(k, preview_value(v), "📋 Body (Form)")
         elif body.strip():
-            add("(raw)", preview_value(body, 100), "📋 Body")
+            unquoted, _ = unquote_body_text(body)
+            add("(raw)", preview_value(unquoted, 100), "📋 Body")
     else:
         resp = str(flow.get("response_body") or "")
         if not resp.strip() or resp.startswith("(等待"):
@@ -182,7 +195,8 @@ def collect_side_fields(flow: dict, flow_i: int, side: str) -> list[dict]:
         try:
             walk_add(json.loads(resp), "", "📋 Response Body (JSON)", add)
         except Exception:
-            add("(raw)", preview_value(resp, 100), "📋 Response Body")
+            unquoted, _ = unquote_body_text(resp)
+            add("(raw)", preview_value(unquoted, 100), "📋 Response Body")
     return out
 
 

@@ -37,6 +37,7 @@ _VENDOR = os.path.join(_APP_ROOT, "vendor")
 if os.path.isdir(_VENDOR) and _VENDOR not in sys.path:
     sys.path.insert(0, _VENDOR)
 from algorithms import create_algorithm
+from body_parser import is_quoted_body_text, unquote_body_text
 from codegen import (
     generate_code_from_steps,
     parse_code_to_steps,
@@ -1591,6 +1592,13 @@ class RequestParserTab(QWidget):
         if "urlencoded" in ct or "form-urlencoded" in ct:
             return "form"
         if body:
+            if is_quoted_body_text(body):
+                try:
+                    if isinstance(json.loads(body), str):
+                        return "json"
+                except json.JSONDecodeError:
+                    pass
+                return "none"
             try:
                 json.loads(body)
                 return "json"
@@ -2129,12 +2137,12 @@ class RequestParserTab(QWidget):
                         body_obj = json.loads(req_body_section)
                         self._add_json_to_tree(body_obj, body_item)
                     except json.JSONDecodeError:
-                        QTreeWidgetItem(body_item, ["原始", req_body_section[:200]])
+                        self._add_raw_to_tree(req_body_section, body_item)
                 elif self._body_format == "form":
                     for k, v in urllib.parse.parse_qsl(req_body_section, keep_blank_values=True):
                         QTreeWidgetItem(body_item, [k, v]); self._parsed_fields[k] = v
                 else:
-                    QTreeWidgetItem(body_item, ["原始", req_body_section[:200]])
+                    self._add_raw_to_tree(req_body_section, body_item)
 
             if include_response is None:
                 include_response = self.parse_response_chk.isChecked()
@@ -2189,14 +2197,25 @@ class RequestParserTab(QWidget):
                         json.loads(resp_body), rb_item, fields=self._parsed_response_fields,
                     )
                 except json.JSONDecodeError:
-                    QTreeWidgetItem(rb_item, ["原始", resp_body[:200]])
+                    self._add_raw_to_tree(resp_body, rb_item, fields=self._parsed_response_fields)
             elif resp_fmt == "form":
                 for k, v in urllib.parse.parse_qsl(resp_body, keep_blank_values=True):
                     leaf = QTreeWidgetItem(rb_item, [k, v])
                     leaf.setData(0, Qt.ItemDataRole.UserRole, k)
                     self._parsed_response_fields[k] = v
             else:
-                QTreeWidgetItem(rb_item, ["原始", resp_body[:200]])
+                self._add_raw_to_tree(resp_body, rb_item, fields=self._parsed_response_fields)
+
+    def _add_raw_to_tree(self, raw_body: str, parent, fields=None):
+        if fields is None:
+            fields = self._parsed_fields
+        val, was_quoted = unquote_body_text(raw_body)
+        if was_quoted:
+            leaf = QTreeWidgetItem(parent, ["原始", val])
+            leaf.setData(0, Qt.ItemDataRole.UserRole, "原始")
+            fields["原始"] = val
+        else:
+            QTreeWidgetItem(parent, ["原始", raw_body[:200]])
 
     def _add_json_to_tree(self, obj, parent, prefix="", fields=None):
         if fields is None:
@@ -2219,6 +2238,11 @@ class RequestParserTab(QWidget):
                     leaf = QTreeWidgetItem(parent, [f"[{i}]", str(v)])
                     leaf.setData(0, Qt.ItemDataRole.UserRole, path)
                     fields[path] = str(v)
+        elif not prefix and obj is not None:
+            val = str(obj)
+            leaf = QTreeWidgetItem(parent, ["原始", val])
+            leaf.setData(0, Qt.ItemDataRole.UserRole, "原始")
+            fields["原始"] = val
 
     # ---- 上下文菜单 ----
     def _on_raw_context_menu(self, pos):
